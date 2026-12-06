@@ -184,6 +184,28 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "id": 8,
+      "title": "Flux Monitor Reported Round",
+      "description": "Last round reported by each Flux Monitor job.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 33, "w": 24, "h": 8 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "custom": { "lineWidth": 2, "lineInterpolation": "stepAfter" }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "flux_monitor_reported_round{job=\"plugin_nodes\"}",
+          "legendFormat": "{{node}} / job {{job_spec_id}}",
+          "refId": "A"
+        }
+      ]
     }
   ],
   "time": { "from": "now-6h", "to": "now" },
