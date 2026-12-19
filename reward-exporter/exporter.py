@@ -23,22 +23,57 @@ METRIC_HEADERS = (
 )
 
 
+def jobs_by_node(nodes):
+    if not isinstance(nodes, list) or not nodes:
+        raise ValueError("nodes must be a non-empty list")
+    seen_nodes = set()
+    jobs = []
+    for index, node in enumerate(nodes):
+        location = f"nodes[{index}]"
+        if not isinstance(node, dict):
+            raise ValueError(f"{location} must be an object")
+        label = node.get("node")
+        if not isinstance(label, str) or not label.strip():
+            raise ValueError(f"{location}.node must be a non-empty string")
+        if label in seen_nodes:
+            raise ValueError(f"{location}.node duplicates an existing node")
+        seen_nodes.add(label)
+        node_jobs = node.get("jobs")
+        if not isinstance(node_jobs, list) or not node_jobs:
+            raise ValueError(f"{location}.jobs must be a non-empty list")
+        for job_index, job in enumerate(node_jobs):
+            if not isinstance(job, dict):
+                raise ValueError(f"{location}.jobs[{job_index}] must be an object")
+            jobs.append({
+                "node": label,
+                "nodeAddress": node.get("nodeAddress"),
+                "job_spec_id": job.get("job_spec_id"),
+                "contractAddress": job.get("contractAddress"),
+            })
+    return jobs
+
+
 def load_config(path):
     config = json.loads(path.read_text())
     rpc = config["rpc"]
     url = urlsplit(rpc)
     if url.scheme not in ("http", "https") or not url.hostname:
         raise ValueError("rpc must be an HTTP(S) URL")
-    jobs = config["jobs"]
+    if "nodes" in config and "jobs" in config:
+        raise ValueError("use either nodes or legacy top-level jobs")
+    jobs = jobs_by_node(config["nodes"]) if "nodes" in config else config.get("jobs")
     if not isinstance(jobs, list) or not jobs:
         raise ValueError("jobs must be a non-empty list")
     seen = set()
     for index, job in enumerate(jobs):
+        if not isinstance(job, dict):
+            raise ValueError(f"jobs[{index}] must be an object")
         for field in ("node", "job_spec_id"):
             if not isinstance(job.get(field), str) or not job[field].strip():
                 raise ValueError(f"jobs[{index}].{field} must be a non-empty string")
         for field in ("nodeAddress", "contractAddress"):
-            if not ADDRESS.fullmatch(job.get(field, "")):
+            value = job.get(field)
+            if not isinstance(value, str) or not ADDRESS.fullmatch(value):
                 raise ValueError(f"jobs[{index}].{field} must be a 0x-prefixed address")
         key = (job["node"], job["job_spec_id"])
         if key in seen:

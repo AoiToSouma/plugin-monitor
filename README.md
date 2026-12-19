@@ -222,13 +222,16 @@ exporter は XDC RPC の `eth_call` で各 FluxAggregator の
 cp -n reward-exporter/config.json.example reward-exporter/config.json
 ```
 
-`reward-exporter/config.json` の `rpc` と `jobs` を設定してください。1ジョブにつき1項目を登録します。
+`reward-exporter/config.json` の `rpc` と `nodes` を設定してください。
+各ノードの `node` と `nodeAddress` を1回だけ記述し、そのノードの `jobs` に
+`job_spec_id` と `contractAddress` の組を1ジョブにつき1項目登録します。
+既存のトップレベル `jobs` 形式も引き続き利用できます。1ファイルではどちらか一方を使用してください。
 
 | キー | 設定値 |
 | --- | --- |
 | `node` | 既存の Prometheus 設定にある対象ノードの `node` ラベル |
-| `job_spec_id` | 既存のラウンドメトリクスが返すジョブID。文字列で指定 |
 | `nodeAddress` | 報酬を受け取るノードのウォレットアドレス |
+| `job_spec_id` | 既存のラウンドメトリクスが返すジョブID。文字列で指定 |
 | `contractAddress` | そのジョブの FluxAggregator コントラクトアドレス |
 
 Grafana Explore で `flux_monitor_reported_round{job="plugin_nodes"}` を実行すると、既存のラベルを確認できます。

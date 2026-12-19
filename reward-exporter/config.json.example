@@ -1,11 +1,19 @@
 {
   "rpc": "https://erpc.xinfin.network",
-  "jobs": [
+  "nodes": [
     {
       "node": "node1-label",
-      "job_spec_id": "1",
       "nodeAddress": "YOUR_NODE_WALLET_ADDRESS",
-      "contractAddress": "YOUR_FLUX_AGGREGATOR_CONTRACT_ADDRESS"
+      "jobs": [
+        {
+          "job_spec_id": "1",
+          "contractAddress": "YOUR_FIRST_FLUX_AGGREGATOR_CONTRACT_ADDRESS"
+        },
+        {
+          "job_spec_id": "2",
+          "contractAddress": "YOUR_SECOND_FLUX_AGGREGATOR_CONTRACT_ADDRESS"
+        }
+      ]
     }
   ]
 }
