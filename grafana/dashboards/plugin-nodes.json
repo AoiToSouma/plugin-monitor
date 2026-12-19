@@ -206,6 +206,27 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "id": 9,
+      "title": "Withdrawable Rewards (PLI)",
+      "description": "Unclaimed on-chain rewards, sampled once a minute. A drop can reflect a withdrawal.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 41, "w": 24, "h": 8 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: PLI",
+          "custom": { "lineWidth": 2, "lineInterpolation": "stepAfter", "spanNulls": false }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "pli_withdrawable_rewards{job=\"pli_rewards\"}",
+          "legendFormat": "{{node}} / job {{job_spec_id}}",
+          "refId": "A"
+        }
+      ]
     }
   ],
   "time": { "from": "now-6h", "to": "now" },

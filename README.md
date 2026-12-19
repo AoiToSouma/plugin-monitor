@@ -206,3 +206,50 @@ ufw allow from <監視VPSのIP> to any port 6689
 - **RPC Dial Failure Rate** — 接続失敗率 (%)
 - **DB Connections** — データベース接続数
 - **Network Connectivity Failures** — ネットワーク障害累積カウント
+- **Flux Monitor Reported Round** — ノード・ジョブ別の最新報告ラウンド
+- **Withdrawable Rewards (PLI)** — ノード・ジョブ別の引き出し可能な報酬残高
+
+## PLI報酬の監視
+
+exporter は XDC RPC の `eth_call` で各 FluxAggregator の
+`withdrawablePayment(nodeAddress)` を60秒ごとに読み取ります。初回取得は起動直後です。
+報酬残高は、既存のラウンドパネルと同じ時間範囲・凡例で表示します。
+引き出し後は残高が減るため、グラフの値は累積獲得額やラウンドごとの報酬額とは異なります。
+
+監視VPSのリポジトリで、初回だけ設定ファイルを作成します。
+
+```bash
+cp -n reward-exporter/config.json.example reward-exporter/config.json
+```
+
+`reward-exporter/config.json` の `rpc` と `jobs` を設定してください。1ジョブにつき1項目を登録します。
+
+| キー | 設定値 |
+| --- | --- |
+| `node` | 既存の Prometheus 設定にある対象ノードの `node` ラベル |
+| `job_spec_id` | 既存のラウンドメトリクスが返すジョブID。文字列で指定 |
+| `nodeAddress` | 報酬を受け取るノードのウォレットアドレス |
+| `contractAddress` | そのジョブの FluxAggregator コントラクトアドレス |
+
+Grafana Explore で `flux_monitor_reported_round{job="plugin_nodes"}` を実行すると、既存のラベルを確認できます。
+ウォレットとコントラクトの値は既存の `pliDatafeedJobs` の割り当て設定から転記できます。
+
+稼働中のVPSでは、既存の `prometheus/prometheus.yml` の `scrape_configs` に次のジョブを追加します。
+テンプレートから新規セットアップした場合は追加済みです。
+
+```yaml
+  - job_name: 'pli_rewards'
+    static_configs:
+      - targets: ['reward-exporter:9100']
+```
+
+```bash
+docker compose up -d reward-exporter
+docker compose up -d --no-deps --force-recreate prometheus
+docker compose logs --tail=30 reward-exporter
+```
+
+Grafanaで **Plugin Nodes → XDC Plugin Node Monitor** を開きます。報酬パネルはラウンドパネルの直下にあります。
+取得に失敗したノード・ジョブの報酬は欠測になり、Explore で
+`pli_reward_poll_success{job="pli_rewards"}` を確認すると成功は `1`、失敗は `0` と表示されます。
+ジョブ設定やRPCを変更した場合は `docker compose restart reward-exporter` で再読み込みします。

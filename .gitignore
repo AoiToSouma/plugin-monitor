@@ -10,3 +10,6 @@ prometheus/prometheus.yml
 
 # nginx config contains domain name — use nginx/plugin-monitor.conf.example as template
 nginx/plugin-monitor.conf
+
+# Reward exporter RPC URL and wallet/contract mappings
+reward-exporter/config.json
