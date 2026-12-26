@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 
 
 POLL_SECONDS = 60
+NONCE_STALL_SECONDS = 3600
 RPC_TIMEOUT = 8
 WITHDRAWABLE_PAYMENT_SELECTOR = "0xe2e40317"  # withdrawablePayment(address)
 ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
@@ -20,6 +21,12 @@ METRIC_HEADERS = (
     "# TYPE pli_reward_poll_success gauge\n"
     "# HELP pli_withdrawable_rewards Current withdrawable rewards in PLI.\n"
     "# TYPE pli_withdrawable_rewards gauge\n"
+    "# HELP pli_wallet_nonce Transaction count by wallet and block tag.\n"
+    "# TYPE pli_wallet_nonce gauge\n"
+    "# HELP pli_wallet_nonce_poll_success Whether the last nonce read succeeded.\n"
+    "# TYPE pli_wallet_nonce_poll_success gauge\n"
+    "# HELP pli_wallet_latest_nonce_stalled Whether latest nonce was unchanged for one hour of successful reads.\n"
+    "# TYPE pli_wallet_latest_nonce_stalled gauge\n"
 )
 
 
@@ -49,6 +56,7 @@ def jobs_by_node(nodes):
                 "nodeAddress": node.get("nodeAddress"),
                 "job_spec_id": job.get("job_spec_id"),
                 "contractAddress": job.get("contractAddress"),
+                "senderAddress": node.get("senderAddress", node.get("nodeAddress")),
             })
     return jobs
 
@@ -71,7 +79,10 @@ def load_config(path):
         for field in ("node", "job_spec_id"):
             if not isinstance(job.get(field), str) or not job[field].strip():
                 raise ValueError(f"jobs[{index}].{field} must be a non-empty string")
-        for field in ("nodeAddress", "contractAddress"):
+        address_fields = ("nodeAddress", "contractAddress")
+        if "senderAddress" in job:
+            address_fields += ("senderAddress",)
+        for field in address_fields:
             value = job.get(field)
             if not isinstance(value, str) or not ADDRESS.fullmatch(value):
                 raise ValueError(f"jobs[{index}].{field} must be a 0x-prefixed address")
@@ -82,22 +93,33 @@ def load_config(path):
     return rpc, jobs
 
 
-def read_reward(rpc, job):
-    data = WITHDRAWABLE_PAYMENT_SELECTOR + job["nodeAddress"][2:].lower().zfill(64)
+def rpc_result(rpc, method, params):
     payload = {
         "jsonrpc": "2.0",
         "id": 1,
-        "method": "eth_call",
-        "params": [{"to": job["contractAddress"], "data": data}, "latest"],
+        "method": method,
+        "params": params,
     }
     request = Request(
         rpc, json.dumps(payload).encode(), {"Content-Type": "application/json"}
     )
     with urlopen(request, timeout=RPC_TIMEOUT) as response:
         reply = json.load(response)
-    result = reply.get("result") if isinstance(reply, dict) else None
+    return reply.get("result") if isinstance(reply, dict) else None
+
+
+def read_reward(rpc, job):
+    data = WITHDRAWABLE_PAYMENT_SELECTOR + job["nodeAddress"][2:].lower().zfill(64)
+    result = rpc_result(rpc, "eth_call", [{"to": job["contractAddress"], "data": data}, "latest"])
     if not isinstance(result, str) or not re.fullmatch(r"0x[0-9a-fA-F]{64}", result):
         raise ValueError("RPC did not return an ABI-encoded amount")
+    return int(result, 16)
+
+
+def read_nonce(rpc, wallet, tag):
+    result = rpc_result(rpc, "eth_getTransactionCount", [wallet, tag])
+    if not isinstance(result, str) or not re.fullmatch(r"0x[0-9a-fA-F]{1,16}", result):
+        raise ValueError("RPC did not return a nonce")
     return int(result, 16)
 
 
@@ -127,9 +149,11 @@ class MetricsHandler(BaseHTTPRequestHandler):
         if self.path != "/metrics":
             self.send_error(404)
             return
-        updated, samples = self.server.snapshot
-        if monotonic() - updated >= 2 * POLL_SECONDS:
-            samples = ""
+        now = monotonic()
+        samples = "".join(
+            values for updated, values in self.server.snapshots.copy().values()
+            if now - updated < 2 * POLL_SECONDS
+        )
         body = (METRIC_HEADERS + samples).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
@@ -141,22 +165,66 @@ class MetricsHandler(BaseHTTPRequestHandler):
         pass
 
 
-def poll(server, rpc, jobs):
+def poll(server, name, collect):
     with ThreadPoolExecutor(max_workers=8) as workers:
         while True:
             started = monotonic()
-            samples = "".join(workers.map(lambda job: reward_metrics(rpc, job), jobs))
-            server.snapshot = (monotonic(), samples)
+            samples = collect(workers)
+            server.snapshots[name] = (monotonic(), samples)
             sleep(max(0, POLL_SECONDS - (monotonic() - started)))
+
+
+class NonceMetrics:
+    def __init__(self, rpc, jobs):
+        self.rpc = rpc
+        wallets = {job.get("senderAddress", job["nodeAddress"]).lower() for job in jobs}
+        self.requests = [(wallet, tag) for wallet in sorted(wallets) for tag in ("latest", "pending")]
+        self.latest = {}
+
+    def observe(self, request):
+        wallet, tag = request
+        try:
+            nonce = read_nonce(self.rpc, wallet, tag)
+        except (OSError, ValueError, HTTPException) as error:
+            print(f"Nonce read failed for {wallet} ({tag}): {type(error).__name__}")
+            nonce = None
+        return wallet, tag, nonce, monotonic()
+
+    def collect(self, workers):
+        return "".join(self.samples(*observation) for observation in workers.map(self.observe, self.requests))
+
+    def samples(self, wallet, tag, nonce, now):
+        labels = f'wallet="{wallet}",block_tag="{tag}"'
+        samples = f"pli_wallet_nonce_poll_success{{{labels}}} {int(nonce is not None)}\n"
+        if nonce is not None:
+            samples += f"pli_wallet_nonce{{{labels}}} {nonce}\n"
+        if tag == "latest":
+            stalled = self.observe_latest(wallet, nonce, now)
+            samples += f'pli_wallet_latest_nonce_stalled{{wallet="{wallet}"}} {int(stalled)}\n'
+        return samples
+
+    def observe_latest(self, wallet, nonce, now):
+        if nonce is None:
+            self.latest.pop(wallet, None)
+            return False
+        previous, since, observed = self.latest.get(wallet, (nonce, now, now))
+        if nonce != previous or now - observed >= 2 * POLL_SECONDS:
+            since = now
+        self.latest[wallet] = (nonce, since, now)
+        return now - since >= NONCE_STALL_SECONDS
 
 
 if __name__ == "__main__":
     with ThreadingHTTPServer(("0.0.0.0", 9100), MetricsHandler) as server:
-        server.snapshot = (0, "")
+        server.snapshots = {}
         config_path = Path(__file__).with_name("config.json")
         if config_path.exists():
             rpc, jobs = load_config(config_path)
-            Thread(target=poll, args=(server, rpc, jobs), daemon=True).start()
+            def collect_rewards(workers):
+                return "".join(workers.map(lambda job: reward_metrics(rpc, job), jobs))
+
+            Thread(target=poll, args=(server, "rewards", collect_rewards), daemon=True).start()
+            Thread(target=poll, args=(server, "nonce", NonceMetrics(rpc, jobs).collect), daemon=True).start()
         else:
             print("No config.json found. Reward collection is disabled.")
         server.serve_forever()

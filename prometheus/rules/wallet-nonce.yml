@@ -1,0 +1,9 @@
+groups:
+  - name: plugin-wallet-nonce
+    rules:
+      - alert: PluginWalletLatestNonceStalled
+        expr: pli_wallet_latest_nonce_stalled{job="pli_rewards"} == 1
+        labels:
+          severity: warning
+        annotations:
+          summary: "Latest nonce unchanged for at least 1 hour ({{ $labels.wallet }})"

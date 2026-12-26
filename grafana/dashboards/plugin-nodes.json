@@ -227,6 +227,60 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "id": 10,
+      "title": "Sending Wallet Nonces",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 49, "w": 24, "h": 8 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "custom": { "lineWidth": 2, "lineInterpolation": "stepAfter", "spanNulls": false }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "pli_wallet_nonce{job=\"pli_rewards\"}",
+          "legendFormat": "{{wallet}} / {{block_tag}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Latest Nonce Status",
+      "description": "Warns after one hour of successful latest reads with no nonce change.",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 57, "w": 24, "h": 5 },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": {
+              "0": { "text": "No stall warning", "color": "green" },
+              "1": { "text": "Stalled ≥ 1h", "color": "red" },
+              "2": { "text": "RPC read failed", "color": "orange" }
+            } }
+          ]
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "pli_wallet_latest_nonce_stalled{job=\"pli_rewards\"} + on (job, instance, wallet) (2 * (1 - pli_wallet_nonce_poll_success{job=\"pli_rewards\",block_tag=\"latest\"}))",
+          "legendFormat": "{{wallet}}",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ]
     }
   ],
   "time": { "from": "now-6h", "to": "now" },

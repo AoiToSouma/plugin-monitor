@@ -256,3 +256,36 @@ Grafanaで **Plugin Nodes → XDC Plugin Node Monitor** を開きます。報酬
 取得に失敗したノード・ジョブの報酬は欠測になり、Explore で
 `pli_reward_poll_success{job="pli_rewards"}` を確認すると成功は `1`、失敗は `0` と表示されます。
 ジョブ設定やRPCを変更した場合は `docker compose restart reward-exporter` で再読み込みします。
+
+## 送信ウォレットのnonce監視
+
+既存のexporterが、設定済みの送信ウォレットごとに XDC RPC の
+`eth_getTransactionCount` で `latest` と `pending` を60秒ごとに取得します。
+既定では `nodeAddress` を使用します。報酬の受取先と送信元が異なる場合は、設定の
+`nodes` の対象項目に `senderAddress` を追加してください。旧形式では対象の `jobs`
+の各項目に指定できます。同じアドレスを使う複数のジョブはまとめて監視します。
+
+Grafanaの **Sending Wallet Nonces** に両方の値を表示し、**Latest Nonce Status** に警告を表示します。
+`latest` を正常に取得できている間に1時間変化がなければ、`pending` の値に関係なく警告します。
+`latest` が変化した場合、取得に失敗した場合、exporterが再起動した場合は、次の正常な値から計測をやり直します。
+送信予定のないウォレットも1時間変化がなければ警告されます。
+
+既存のVPSでPrometheusの **Alerts** にも警告を出すには、`prometheus/prometheus.yml` の
+トップレベルに以下を追加します。既存の `rule_files` があれば、その一覧にパスを追記します。
+既存の `pli_rewards` スクレイプ設定はそのまま使用します。
+
+```yaml
+rule_files:
+  - /etc/prometheus/rules/wallet-nonce.yml
+```
+
+更新したCompose定義でルールのマウントを確認し、設定を検証して反映します。
+
+```bash
+docker compose run --rm --no-deps --entrypoint /bin/promtool prometheus \
+  check config /etc/prometheus/prometheus.yml &&
+docker compose restart reward-exporter &&
+docker compose up -d --no-deps --force-recreate prometheus
+```
+
+Prometheusの警告名は `PluginWalletLatestNonceStalled` です。外部通知には別途通知先の設定が必要です。
