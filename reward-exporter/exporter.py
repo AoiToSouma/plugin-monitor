@@ -62,6 +62,11 @@ def jobs_by_node(nodes):
 
 
 def load_config(path):
+    rpc, jobs, _ = load_monitor_config(path)
+    return rpc, jobs
+
+
+def load_monitor_config(path):
     config = json.loads(path.read_text())
     rpc = config["rpc"]
     url = urlsplit(rpc)
@@ -90,7 +95,16 @@ def load_config(path):
         if key in seen:
             raise ValueError(f"jobs[{index}] duplicates a node and job_spec_id")
         seen.add(key)
-    return rpc, jobs
+    if "nonceWallets" in config:
+        wallets = config["nonceWallets"]
+        if not isinstance(wallets, list):
+            raise ValueError("nonceWallets must be a list")
+        for index, wallet in enumerate(wallets):
+            if not isinstance(wallet, str) or not ADDRESS.fullmatch(wallet):
+                raise ValueError(f"nonceWallets[{index}] must be a 0x-prefixed address")
+    else:
+        wallets = [job.get("senderAddress", job["nodeAddress"]) for job in jobs]
+    return rpc, jobs, sorted({wallet.lower() for wallet in wallets})
 
 
 def rpc_result(rpc, method, params):
@@ -175,10 +189,9 @@ def poll(server, name, collect):
 
 
 class NonceMetrics:
-    def __init__(self, rpc, jobs):
+    def __init__(self, rpc, wallets):
         self.rpc = rpc
-        wallets = {job.get("senderAddress", job["nodeAddress"]).lower() for job in jobs}
-        self.requests = [(wallet, tag) for wallet in sorted(wallets) for tag in ("latest", "pending")]
+        self.requests = [(wallet, tag) for wallet in wallets for tag in ("latest", "pending")]
         self.latest = {}
 
     def observe(self, request):
@@ -219,12 +232,13 @@ if __name__ == "__main__":
         server.snapshots = {}
         config_path = Path(__file__).with_name("config.json")
         if config_path.exists():
-            rpc, jobs = load_config(config_path)
+            rpc, jobs, wallets = load_monitor_config(config_path)
             def collect_rewards(workers):
                 return "".join(workers.map(lambda job: reward_metrics(rpc, job), jobs))
 
             Thread(target=poll, args=(server, "rewards", collect_rewards), daemon=True).start()
-            Thread(target=poll, args=(server, "nonce", NonceMetrics(rpc, jobs).collect), daemon=True).start()
+            if wallets:
+                Thread(target=poll, args=(server, "nonce", NonceMetrics(rpc, wallets).collect), daemon=True).start()
         else:
             print("No config.json found. Reward collection is disabled.")
         server.serve_forever()

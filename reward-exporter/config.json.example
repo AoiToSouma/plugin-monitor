@@ -1,5 +1,6 @@
 {
   "rpc": "https://erpc.xinfin.network",
+  "nonceWallets": [],
   "nodes": [
     {
       "node": "node1-label",
