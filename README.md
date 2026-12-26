@@ -295,4 +295,49 @@ docker compose restart reward-exporter &&
 docker compose up -d --no-deps --force-recreate prometheus
 ```
 
-Prometheusの警告名は `PluginWalletLatestNonceStalled` です。外部通知には別途通知先の設定が必要です。
+Prometheusの警告名は `PluginWalletLatestNonceStalled` です。
+
+## nonce停滞をSlackに通知
+
+Grafana管理のアラートルールで、既存のPrometheusデータソースの停滞メトリクスを評価し、Slackへ通知します。
+
+### Slackの通知先を登録
+
+1. Slackアプリで **Incoming Webhooks** を有効にし、通知先チャンネルを選んでWebhook URLを発行します。 [Slackの設定手順](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/)
+2. Grafanaの **Alerting → Notification configuration → Contact points** で接続先を追加し、連携先に **Slack** を選びます。接続先名（例 `plugin-monitor-slack`）とWebhook URLを入力します。
+3. **Test → Send test notification** でチャンネルに届くことを確認し、**Save contact point** で保存します。 [GrafanaのSlack接続先設定](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/integrations/configure-slack/)
+
+Webhook URLは認証情報です。Grafanaの設定画面に入力し、Gitやチャットへの貼り付けは避けてください。
+
+### 本番アラートを登録
+
+Grafanaの **Alert rules → New alert rule** でGrafana管理のルールを作成します。
+データソースにPrometheusを選び、以下のクエリを **Instant** にし、条件を **0より大きい** に設定します。
+
+```promql
+pli_wallet_latest_nonce_stalled{job="pli_rewards"}
+```
+
+| 項目 | 設定例 |
+| --- | --- |
+| Evaluation group and interval | `plugin-monitor` グループを作成または選択し、間隔を `1m` に設定 |
+| Pending period | `None`（`0m`） |
+| Keep firing for | `None`（`0s`） |
+| Configure notifications | 作成したSlack contact pointを選択 |
+
+1時間の停滞はexporterが判定します。Grafanaでは値が `1` になった評価で発報するよう、Pending periodを `0m` にします。
+**Save rule** で保存すると定期評価が始まります。 [Grafanaのアラートルール設定](https://grafana.com/docs/grafana/latest/alerting/alerting-rules/create-grafana-managed-rule/)
+
+### 1時間待たずに発報からSlack配信まで確認
+
+1. 本番ルールを複製し、名前に `[TEST]` を付けます。クエリを以下に置き換えます。`node` はnonce監視が有効なノード名を指定してください。
+
+   ```promql
+   pli_wallet_nonce_poll_success{job="pli_rewards",node="Validator Node",block_tag="latest"}
+   ```
+
+2. 条件は **0より大きい**、Pending periodは `None`、通知先は本番と同じSlack contact pointにして、**Save rule** で保存します。nonceを正常に取得できていれば値が `1` になり、次の評価で発報します。
+3. Grafanaのルール一覧で **Firing**、Slackで `[TEST]` の通知を確認したら、テスト用ルールを停止します。発報から配信までは通知設定の **Group wait** などに応じた待ち時間があります。
+
+このテストはメトリクスの評価からSlack配信までを確認します。1時間の停滞判定は本番ルールで使い続けます。
+編集画面の **Preview** に出る **Firing** は評価結果のプレビューです。通知のテストにはルールの保存が必要です。
