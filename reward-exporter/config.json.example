@@ -1,10 +1,10 @@
 {
   "rpc": "https://erpc.xinfin.network",
-  "nonceWallets": [],
   "nodes": [
     {
       "node": "node1-label",
       "nodeAddress": "YOUR_NODE_WALLET_ADDRESS",
+      "nonceWallet": false,
       "jobs": [
         {
           "job_spec_id": "1",

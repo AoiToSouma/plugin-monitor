@@ -243,9 +243,14 @@
       },
       "targets": [
         {
-          "expr": "pli_wallet_nonce{job=\"pli_rewards\"}",
-          "legendFormat": "{{wallet}} / {{block_tag}}",
+          "expr": "pli_wallet_nonce{job=\"pli_rewards\",node!=\"\"}",
+          "legendFormat": "{{node}} / {{block_tag}}",
           "refId": "A"
+        },
+        {
+          "expr": "pli_wallet_nonce{job=\"pli_rewards\",node=\"\"}",
+          "legendFormat": "{{wallet}} / {{block_tag}}",
+          "refId": "B"
         }
       ]
     },
@@ -274,8 +279,8 @@
       },
       "targets": [
         {
-          "expr": "pli_wallet_latest_nonce_stalled{job=\"pli_rewards\"} + on (job, instance, wallet) (2 * (1 - pli_wallet_nonce_poll_success{job=\"pli_rewards\",block_tag=\"latest\"}))",
-          "legendFormat": "{{wallet}}",
+          "expr": "pli_wallet_latest_nonce_stalled{job=\"pli_rewards\"} + on (job, instance, wallet, node) (2 * (1 - pli_wallet_nonce_poll_success{job=\"pli_rewards\",block_tag=\"latest\"}))",
+          "legendFormat": "{{node}}",
           "instant": true,
           "range": false,
           "refId": "A"

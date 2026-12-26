@@ -261,15 +261,18 @@ Grafanaで **Plugin Nodes → XDC Plugin Node Monitor** を開きます。報酬
 
 既存のexporterが、監視対象の送信ウォレットごとに XDC RPC の
 `eth_getTransactionCount` で `latest` と `pending` を60秒ごとに取得します。
-`reward-exporter/config.json` で、`rpc` や `nodes` と同じ階層に
-`"nonceWallets": ["送信ウォレットの0xアドレス"]` を追加すると、指定したアドレスだけを監視します。
-報酬監視用の `nodes` や `jobs` はそのまま使えます。
-`nonceWallets` を空配列にするとnonce監視を無効にできます。テンプレートの初期値は空配列です。
-キーを省略した既存設定では、従来どおり全ジョブの `senderAddress`、未指定の場合は
-`nodeAddress` を使用します。同じアドレスは1回だけ監視します。
+`reward-exporter/config.json` の `nodes` で、監視したいノードに `"nonceWallet": true` を追加します。
+いずれかのノードに `nonceWallet` を指定すると、`true` のノードだけを監視します。
+`false` またはキーを省略したノードも、報酬の取得は続けます。
+送信元には `senderAddress` があればそれを使用し、省略時は `nodeAddress` を使用します。
+同じ送信元を複数の有効なノードが共有している場合は、RPC取得をまとめ、Grafanaでは各ノード名で表示します。
+
+既存のトップレベル `nonceWallets` は、どのノードにも `nonceWallet` がない場合に使われます。
+どちらの項目もない既存設定は、従来どおり全ジョブの送信元を監視します。
 設定変更後は `docker compose restart reward-exporter` で再読み込みします。
 
-Grafanaの **Sending Wallet Nonces** に両方の値を表示し、**Latest Nonce Status** に警告を表示します。
+Grafanaの **Sending Wallet Nonces** は `node1-label / latest` と `node1-label / pending` のように表示します。
+**Latest Nonce Status** にもノード名を表示します。
 `latest` を正常に取得できている間に1時間変化がなければ、`pending` の値に関係なく警告します。
 `latest` が変化した場合、取得に失敗した場合、exporterが再起動した場合は、次の正常な値から計測をやり直します。
 送信予定のないウォレットも1時間変化がなければ警告されます。

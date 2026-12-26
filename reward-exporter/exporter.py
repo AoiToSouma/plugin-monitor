@@ -95,16 +95,39 @@ def load_monitor_config(path):
         if key in seen:
             raise ValueError(f"jobs[{index}] duplicates a node and job_spec_id")
         seen.add(key)
-    if "nonceWallets" in config:
+    node_names = {}
+    for job in jobs:
+        wallet = job.get("senderAddress", job["nodeAddress"]).lower()
+        node_names.setdefault(wallet, set()).add(job["node"])
+
+    nodes = config.get("nodes", [])
+    if any("nonceWallet" in node for node in nodes):
+        enabled = set()
+        for index, node in enumerate(nodes):
+            monitor = node.get("nonceWallet", False)
+            if not isinstance(monitor, bool):
+                raise ValueError(f"nodes[{index}].nonceWallet must be true or false")
+            if monitor:
+                enabled.add(node["node"])
+        wallets = {
+            wallet: sorted(names & enabled)
+            for wallet, names in node_names.items()
+            if names & enabled
+        }
+    elif "nonceWallets" in config:
         wallets = config["nonceWallets"]
         if not isinstance(wallets, list):
             raise ValueError("nonceWallets must be a list")
         for index, wallet in enumerate(wallets):
             if not isinstance(wallet, str) or not ADDRESS.fullmatch(wallet):
                 raise ValueError(f"nonceWallets[{index}] must be a 0x-prefixed address")
+        wallets = {
+            wallet: sorted(node_names.get(wallet, {wallet}))
+            for wallet in {address.lower() for address in wallets}
+        }
     else:
-        wallets = [job.get("senderAddress", job["nodeAddress"]) for job in jobs]
-    return rpc, jobs, sorted({wallet.lower() for wallet in wallets})
+        wallets = {wallet: sorted(names) for wallet, names in node_names.items()}
+    return rpc, jobs, wallets
 
 
 def rpc_result(rpc, method, params):
@@ -191,7 +214,8 @@ def poll(server, name, collect):
 class NonceMetrics:
     def __init__(self, rpc, wallets):
         self.rpc = rpc
-        self.requests = [(wallet, tag) for wallet in wallets for tag in ("latest", "pending")]
+        self.wallets = wallets
+        self.requests = [(wallet, tag) for wallet in sorted(wallets) for tag in ("latest", "pending")]
         self.latest = {}
 
     def observe(self, request):
@@ -207,14 +231,17 @@ class NonceMetrics:
         return "".join(self.samples(*observation) for observation in workers.map(self.observe, self.requests))
 
     def samples(self, wallet, tag, nonce, now):
-        labels = f'wallet="{wallet}",block_tag="{tag}"'
-        samples = f"pli_wallet_nonce_poll_success{{{labels}}} {int(nonce is not None)}\n"
-        if nonce is not None:
-            samples += f"pli_wallet_nonce{{{labels}}} {nonce}\n"
-        if tag == "latest":
-            stalled = self.observe_latest(wallet, nonce, now)
-            samples += f'pli_wallet_latest_nonce_stalled{{wallet="{wallet}"}} {int(stalled)}\n'
-        return samples
+        stalled = self.observe_latest(wallet, nonce, now) if tag == "latest" else False
+        samples = []
+        for node in self.wallets[wallet]:
+            identity = f'wallet="{wallet}",node="{label_value(node)}"'
+            labels = f'{identity},block_tag="{tag}"'
+            samples.append(f"pli_wallet_nonce_poll_success{{{labels}}} {int(nonce is not None)}\n")
+            if nonce is not None:
+                samples.append(f"pli_wallet_nonce{{{labels}}} {nonce}\n")
+            if tag == "latest":
+                samples.append(f"pli_wallet_latest_nonce_stalled{{{identity}}} {int(stalled)}\n")
+        return "".join(samples)
 
     def observe_latest(self, wallet, nonce, now):
         if nonce is None:
