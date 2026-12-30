@@ -297,9 +297,9 @@ docker compose up -d --no-deps --force-recreate prometheus
 
 Prometheusの警告名は `PluginWalletLatestNonceStalled` です。
 
-## nonce停滞をSlackに通知
+## Slackへのワーニング通知
 
-Grafana管理のアラートルールで、既存のPrometheusデータソースの停滞メトリクスを評価し、Slackへ通知します。
+Grafana管理のアラートルールで、XDC残高の低下や送信ウォレットのnonce停滞をSlackに通知します。
 
 ### Slackの通知先を登録
 
@@ -309,14 +309,10 @@ Grafana管理のアラートルールで、既存のPrometheusデータソース
 
 Webhook URLは認証情報です。Grafanaの設定画面に入力し、Gitやチャットへの貼り付けは避けてください。
 
-### 本番アラートを登録
+### アラートルールの共通設定
 
-Grafanaの **Alert rules → New alert rule** でGrafana管理のルールを作成します。
-データソースにPrometheusを選び、以下のクエリを **Instant** にし、条件を **0より大きい** に設定します。
-
-```promql
-pli_wallet_latest_nonce_stalled{job="pli_rewards"}
-```
+Grafanaの **Alert rules → New alert rule** でルールを作成します。
+データソースにPrometheusを選び、各ルールのクエリを **Instant** に設定します。
 
 | 項目 | 設定例 |
 | --- | --- |
@@ -325,10 +321,64 @@ pli_wallet_latest_nonce_stalled{job="pli_rewards"}
 | Keep firing for | `None`（`0s`） |
 | Configure notifications | 作成したSlack contact pointを選択 |
 
-1時間の停滞はexporterが判定します。Grafanaでは値が `1` になった評価で発報するよう、Pending periodを `0m` にします。
-**Save rule** で保存すると定期評価が始まります。 [Grafanaのアラートルール設定](https://grafana.com/docs/grafana/latest/alerting/alerting-rules/create-grafana-managed-rule/)
+**Preview** で対象と判定結果を確認し、**Save rule** で保存すると定期評価が始まります。 [Grafanaのアラートルール設定](https://grafana.com/docs/grafana/latest/alerting/alerting-rules/create-grafana-managed-rule/)
 
-### 1時間待たずに発報からSlack配信まで確認
+### Slack通知の間隔
+
+Grafanaは通知グループごとに、初回送信、グループの状態変化、発報が続く場合の再通知を管理します。
+アラートの評価を `1m` に設定していても、Slackへの再通知には別の間隔が適用されます。
+
+| 項目 | 既定値 | 動作 |
+| --- | --- | --- |
+| Group wait | `30s` | 新しい通知グループができてから、初回通知を送るまでの待ち時間 |
+| Group interval | `5m` | 初回通知後、同じグループで発報や復旧があった場合に、変更をまとめて通知する間隔 |
+| Repeat interval | `4h` | グループの状態に変化がなく、発報が続いている場合に再通知する間隔 |
+
+たとえば、XDC残高が閾値以下のまま、またはnonceが停滞したままなら、既定では初回通知後に約4時間ごとに再通知します。
+同じグループの別ノードが発報した場合などは、Group intervalに従って再通知より先に状態変化が届くことがあります。
+Repeat intervalはGroup interval以上とし、その整数倍に設定します。整数倍でなければGrafanaは次の整数倍に切り上げます。 [Grafanaの通知タイミング](https://grafana.com/docs/grafana/latest/alerting/fundamentals/notifications/group-alert-notifications/)
+
+変更する場所は、ルールの通知先の指定方法で決まります。
+
+- **Slack contact pointを直接指定している場合**は、対象ルールの編集画面で **Configure notifications** の通知タイミング設定を開き、値を変更して **Save rule** で保存します。 [Grafanaのアラートルール設定](https://grafana.com/docs/grafana/latest/alerting/alerting-rules/create-grafana-managed-rule/#configure-notifications)
+- **通知ポリシーでルーティングしている場合**は、**Alerting → Notification configuration → Notification policies** で対象ポリシーを編集します。子ポリシーだけ変更する場合は **Override general timings** を有効にし、各間隔を設定して保存します。上書きしない子ポリシーは親の値を継承します。 [Grafanaの通知ポリシー設定](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/create-notification-policy/)
+
+### XDC Balanceの閾値
+
+**XDC Balance (XDC)** パネルと同じ残高メトリクスを使い、指定したノード・アカウントの残高が閾値以下になったら通知します。
+
+クエリの `node` は、[Prometheus設定テンプレート](prometheus/prometheus.yml.example) の
+`scrape_configs` → `job_name: plugin_nodes` → `static_configs` → `labels.node` に対応します。
+実際に使う値はVPSの `prometheus/prometheus.yml` で確認してください。
+`labels.node` は表示・絞り込みに使う任意の名前で、取得先は `targets` で指定します。
+以下は、`labels.node` に `validator.yourdomain` と `standard.yourdomain` を設定した2ノードを **5 XDC以下** で監視する例です。
+
+```promql
+eth_balance{job="plugin_nodes",node=~"validator[.]yourdomain|standard[.]yourdomain"} <= bool 5
+```
+
+条件は **0より大きい** にします。残高が5 XDC以下の系列は `1`、5 XDCを超える系列は `0` になり、系列ごとに判定されます。5 XDC未満で通知したい場合は `< bool 5` に変更します。
+
+`=~` は正規表現でラベル値全体を照合し、`|` は「どちらか」を表します。
+正規表現で `.` は任意の1文字にマッチするため、文字どおりのドットには `[.]` または正規表現の `\.` を使います。
+PromQLの二重引用符内ではバックスラッシュもエスケープするので、後者は
+`node=~"validator\\.yourdomain|standard\\.yourdomain"` と書きます。 [PromQLの文字列とラベルマッチャー](https://prometheus.io/docs/prometheus/latest/querying/basics/)
+
+1ノードなら完全一致の `node="validator.yourdomain"` が簡単です。この場合、ドットのエスケープは不要です。
+ウォレットアドレスで絞るには `account="対象アドレス"` を指定します。Grafana **Explore** で
+`eth_balance{job="plugin_nodes"}` を **Instant** で実行すると、実際の `node` と `account` を確認できます。
+
+### nonce停滞
+
+**Latest Nonce Status** パネルが参照する停滞メトリクスを使い、各監視対象ウォレットの `latest` nonceが、正常に取得できている間に1時間以上変化しなければ通知します。
+
+```promql
+pli_wallet_latest_nonce_stalled{job="pli_rewards"}
+```
+
+条件は **0より大きい** にします。1時間の停滞はexporterが判定するため、GrafanaのPending periodは `None`（`0m`）のままで、値が `1` になった評価で発報します。
+
+#### 1時間待たずにnonceアラートのSlack配信を確認
 
 1. 本番ルールを複製し、名前に `[TEST]` を付けます。クエリを以下に置き換えます。`node` はnonce監視が有効なノード名を指定してください。
 
